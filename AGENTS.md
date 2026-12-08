@@ -276,6 +276,27 @@ Every figure, table, and listing is referenced in the running text via `\ref{…
 The reference is integrated into a sentence that carries content, e.g. "… the response time grows linearly with the number of clients, see Fig. \ref{fig:…}."
 Mechanically: every `\label{fig:…}`, `\label{tab:…}`, `\label{lst:…}` needs at least one matching `\ref`; flag unreferenced floats and references to undefined labels.
 
+**F2 – Short, relevant listings.**
+Listings show only the excerpt that the running text discusses, not entire classes or files, unless the complete class is essential for the explanation.
+They contain project-specific code; generic boilerplate (imports, getters/setters, framework scaffolding, configuration that any project of this type has) is omitted or shortened, e.g. with `// ...`.
+Flag listings that span a whole class or file, and listings that consist mostly of generic code.
+
+**Adding a listing style.**
+Listing styles are defined in `header.tex`, next to the existing `lststyle`:
+
+```latex
+\lstdefinestyle{cssstyle}{
+	language=CSS,            % needs a matching \lstdefinelanguage{CSS}{…}, listings has no CSS built in
+	keywordstyle=\color{bluekeywords}\bfseries,
+	stringstyle=\color{redstrings},
+	commentstyle=\color{greencomments}
+}
+```
+
+A language without built-in support (e.g. CSS, TypeScript) additionally needs a `\lstdefinelanguage{…}{…}` block with its keywords and comment/string delimiters, as done for TypeScript in `header.tex`.
+A listing then selects the style via its options: `\begin{lstlisting}[style=cssstyle,caption=…,label=lst:…]`.
+Apply a style project-wide by adding `style=…` to `\lstset` instead.
+
 ### Language and Tone (L)
 
 **L1 – Objective, measured tone.**
