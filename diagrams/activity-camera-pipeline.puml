@@ -1,0 +1,54 @@
+@startuml activity-camera-pipeline
+!include _style.puml
+skinparam wrapWidth 165
+
+|#EDEDED|RealSense D456 (device)|
+start
+fork
+  :IR projector emits dot pattern;
+  :Left and right imagers
+  capture the IR stereo pair;
+  :D4 vision processor
+  rectifies and stereo-matches
+  -> depth map (Z16);
+fork again
+  :RGB sensor captures
+  colour image (BGR8);
+fork again
+  :IMU measures acceleration;
+end fork
+:Transfer via USB;
+
+|#F7F7F7|librealsense SDK (host)|
+:Align depth to colour stream;
+:Temporal filter and
+hole-filling filter;
+:Provide intrinsics
+and depth scale;
+
+|#FFFFFF|ArtMeasure|
+:Roll and pitch from
+50 accelerometer samples;
+:Operator draws ROI;
+:Collect 60 depth frames
+-> median depth image;
+if (Object moved?) then (yes)
+  :Abort, ask operator
+  to retry;
+  stop
+else (no)
+endif
+:rembg segmentation
+of the ROI -> object mask;
+:Extract keypoints from mask
+(silhouette extremes, corners);
+:Depth lookup inside mask,
+refine points near the border;
+:Deproject keypoints to 3D
+with intrinsics;
+:Operator selects two keypoints;
+:Rotate into world frame (IMU),
+compute distance and uncertainty;
+:Save measurement in draft;
+stop
+@enduml

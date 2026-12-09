@@ -294,6 +294,103 @@ determine whether they meet the requirements of the application.
 
 \subsection{Hardware, Software and Measurement Principle}\label{sec:implementation:camera:hardware}
 
+Stereoscopic Depth Cameras or 3D Cameras work like the human eyes. They have 2 Cameras which are distanced from another with a fixed Distance. The camera which has been chosen in the previous chapter the Intel Realsense D456 works with the D450 Module \ref{fig:camera:d456-components}. This Module consists of 2 Camera sensors \ref{tab:camera:d450-imager} which only output a grayscale image for the colors the RGB Imager is needed because the graysclae cameras can capure better the near IR light wich is projected by the IR Projector. This laser is needed because classic stereoscopic cameras which only consits of 2 imagers struggle with resolving the depth on unstructured surfaces. For that reason the IR Projector projects a for the human beeing unseeable, random dot pattern on the object to give it some stucture.
+
+As brifly mentioned before the calculation of the distance works with sterio matich that is fining the same point until where the distance should get calculated in both images and than calculating the diaprity. The Disparity  $d$ is the shift in pixels from the original image. Futhermore the focal length of the camera is needed which means in this case $f=1.93mm \approx 643.3 $ \ref{tab:camera:d450-imager}. The last parameter which is needed to calculate the distance is the baseline that is the distance between the 2 Imager. As stated in the datasheet \cite{rs_datasheet} of the camera that is $B=95mm$. The formula to calculate the distance $z$ is:
+
+\begin{equation}
+	z = \frac{f \cdot B}{d}
+	\label{eq:camera:depth}
+\end{equation}
+
+Everythign describted befrore happends on the internal vision chip asic of the camera. The next problem is how to get from 2 points which have x,y and z coordinates given from the camera. It isn't as trivial as is may seem because you have to consider the pich of the camera because when working with it, it will probabably never be excaclty leveled. First step to retriving the information, the camera has a built in accelerometer so that was fairly easy. The hard part was coming up with a formula to calcualte the distances level to the ground. Futhermore a second formula was needed to calculate the hight of the object from the floor. 
+
+\begin{figure}[htbp]
+	\centering
+	\includegraphics[width=1\textwidth]{pics/realsense-d456-components.png}
+	\caption{Front view of the Intel RealSense D456 with its main components. Source: \cite{rs_datasheet}}
+	\label{fig:camera:d456-components}
+\end{figure}
+
+\begin{table}[htbp]
+	\centering
+	\caption{Properties of the wide left and right imagers of the D450 module. Source: \cite{rs_datasheet}}
+	\label{tab:camera:d450-imager}
+	\begin{tabular}{@{}ll@{}}
+		\toprule
+		Parameter & Camera sensor properties \\
+		\midrule
+		Image sensor & OmniVision Technologies OV9782 \\
+		Active pixels & $1280 \times 800$ \\
+		Sensor aspect ratio & 8:5 \\
+		Format & 10-bit RAW \\
+		F number & f/2.0 \\
+		Focal length & 1.93\,mm \\
+		Filter type & None \\
+		Focus & Fixed \\
+		Shutter type & Global shutter \\
+		Signal interface & MIPI CSI-2, 2 lanes \\
+		Horizontal field of view & $90^\circ \pm 1^\circ$ \\
+		Vertical field of view & $64^\circ \pm 1^\circ$ \\
+		Diagonal field of view & $98^\circ \pm 1^\circ$ \\
+		Distortion & $\leq 1.5\,\%$ \\
+		\bottomrule
+	\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+	\centering
+	\includegraphics[width=0.5\textwidth]{pics/stereo-triangulation.png}
+	\caption{Stereo principle: a point is seen by two imagers separated by the baseline, and its shift between the two images is the disparity. Source: \cite{rs_stereo_basics}}
+	\label{fig:camera:stereo-triangulation}
+\end{figure}
+
+\begin{figure}[htbp]
+	\centering
+	\includegraphics[width=\textwidth]{pics/height-calculation.png}
+	\caption{Geometric construction for calculating the height of an object point with a tilted camera.}
+	\label{fig:camera:height-calculation}
+\end{figure}
+
+% TODO (text): introduce the deprojection of a pixel (u, v) to the camera coordinate pos_y; source: RealSense projection docs / OpenCV pinhole model
+\begin{equation}
+	\mathit{pos}_y = -\frac{(v - c_y) \cdot z}{f_y}
+	\label{eq:camera:deprojection}
+\end{equation}
+
+% TODO (text): explain the tilt angle from the accelerometer (gravity vector a_x, a_y, a_z, mounting offset 90°); source: NXP AN3461
+\begin{equation}
+	\alpha = -\left(\operatorname{atan2}(a_y, a_z) + 90^\circ\right)
+	\label{eq:camera:tilt}
+\end{equation}
+
+% TODO (text): explain the derivation step by step with reference to Fig. height-calculation
+\begin{align}
+	\sqrt{d^2 - \mathit{pos}_y^2} &= z && (\beta = 90^\circ) \notag \\
+	\delta &= \alpha && (g \parallel i) \notag \\
+	a &= \mathit{pos}_y \cdot \tan\alpha \notag \\
+	h_2 &= \frac{\mathit{pos}_y}{\cos\alpha} && (\gamma = 90^\circ - \delta) \notag \\
+	\mathit{sl} &= \sqrt{d^2 - \mathit{pos}_y^2} + a \notag \\
+	h_1 &= h_e - \mathit{sl} \cdot \sin\alpha \notag \\
+	h = h_1 + h_2 &= h_e - \left(\sqrt{d^2 - \mathit{pos}_y^2} + \mathit{pos}_y \tan\alpha\right) \sin\alpha + \frac{\mathit{pos}_y}{\cos\alpha} \notag \\
+	&= h_e - \sin\alpha \sqrt{d^2 - \mathit{pos}_y^2} + \mathit{pos}_y \cdot \frac{1 - \sin^2\alpha}{\cos\alpha} \notag \\
+	&= h_e + \mathit{pos}_y \cos\alpha - \sin\alpha \sqrt{d^2 - \mathit{pos}_y^2}
+	\label{eq:camera:height-distance}
+\end{align}
+
+% TODO (text): explain that ArtMeasure uses the depth z directly (calc_height, measurement.py:30)
+\begin{equation}
+	h = h_e + \mathit{pos}_y \cos\alpha - z \sin\alpha
+	\label{eq:camera:height}
+\end{equation}
+
+\begin{figure}[htbp]
+	\centering
+	\includegraphics[width=\textwidth,height=0.86\textheight,keepaspectratio]{pics/activity-camera-pipeline.png}
+	\caption{Processing steps from image capture to the stored measurement, split into the RealSense D456, the librealsense SDK on the host, and ArtMeasure. Source: \cite{rs_datasheet,camera-pipeline-diagram}}
+	\label{fig:camera:pipeline}
+\end{figure}
+
 \subsection{Data Quality and Measurement Uncertainty}\label{sec:implementation:camera:quality}
 
 \subsection{Measurement versus Scanning and Limitations}\label{sec:implementation:camera:limitations}
