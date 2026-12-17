@@ -354,14 +354,33 @@ Expected length: 35–50 pages
 - Versioning and audit records.
 - Pending-import entities: temporary storage for chatbot-generated changes awaiting approval.
 
-#### 4.2.3 ArtPilot architecture
- Chatbot integration:
-  - LLM service connection and prompt engineering.
-  - Database query generation and validation.
-  - Sandboxed script execution environment (e.g., isolated container or restricted runtime).
-  - Approval workflow: flagged imports stored separately until user confirmation.
-  - Security measures: query parameterization, resource limits, timeout handling.
-- Request validation and error handling.
+#### 4.2.3 ArtPilot architecture and AI importer [W]
+
+Source of truth for the importer: branch `371-ai-importer` (#559), `openspec/specs/ai-import/spec.md`.
+
+- Copilot architecture:
+  - Angular copilot panel with tool calling; LLM requests via the backend `CopilotService` to OpenRouter; allow-listed models; per-institution AI gate.
+  - Tools instead of generated SQL: `search_records`, `list_records`, `get_record`, `get_create_schema`, `open_create_form`, `open_edit_form`, `navigate`, `configure_dashboard`, `view_images`, `convert_file_to_markdown` (MarkItDown), `extract_images_from_document`, `run_import_script`, `update_draft`, …
+  - Reads with the user's own permissions; direct record changes only through forms the user saves.
+  - Vision: up to 8 photos per request; text description fallback for models without image input.
+  - Speech-to-text input and AI autocomplete of the object form (AI fill near photo and description).
+- Import-script execution:
+  - Python executed in the Monty WASM sandbox in a Web Worker; host functions such as `list_files`, `read_table`, document reading, `emit`, `attach_image`, lookups.
+  - `ref:<key>` markers link records created in the same run (e.g. new event type plus its events).
+  - Limits and abort handling (`script-limits.ts`); progress reporting; photo upload not cut off by the time limit and stoppable.
+- Large-file handling in the browser:
+  - Own ZIP central-directory reader over `Blob.slice` (ZIP64, CP437/UTF-8 names, deflate via `DecompressionStream`); virtual file ids `<archive>::<path>`; LRU cache of extracted entries.
+  - Decision against JSZip / zip.js / fflate (memory, bundle size, licence audit).
+  - Chat files persisted in browser storage so an import survives a page reload.
+- Preview → approval → persist workflow:
+  - Dry run validated on the server; preview overview (records per type, photos, failures) next to the chat input.
+  - Approval bound to the exact script and operations; persisting in chunks of 100 via `POST /api/v1/ai-drafts/bulk`.
+- AI drafts and change proposals (backend):
+  - AI drafts as records with `Status.Generated`; accept cascades children (attributions, materials, measurements, photos, event agents) to Active and indexes them like regular creates; discard removes everything created only for the draft and refuses drafts that are still referenced.
+  - `AiChangeProposal` (target, proposed values, diff, `TargetUpdatedAt`, `ProposalStatus` Pending/Accepted/Rejected); concurrency-safe accept.
+  - Inventory numbers from the source are kept; duplicates reported in the preview.
+  - Endpoints under `/api/v1/ai-drafts` with `Ai` vs. `Draft` policies.
+- Request validation and error handling (draft-reference errors, refused unarchive).
 
 ### 4.3 Data storage and search [H]
 
