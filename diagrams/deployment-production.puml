@@ -12,15 +12,17 @@ rectangle "Client devices" as clients #F7F7F7 {
 node "Kubernetes cluster <size:11>(k3s)</size>" as cluster {
   component "<b>Traefik ingress</b>\n<size:11>TLS (Let's Encrypt)</size>" as traefik #EDEDED
 
-  frame "production namespace" as prod {
-    artifact "<b>webfrontend</b>\n<size:11>nginx</size>\n<size:11>artadmin.at</size>" as web
-    artifact "<b>apiservice</b>\n<size:11>ASP.NET Core</size>\n<size:11>api.artadmin.at</size>" as api
+  frame "namespace prod" as prod {
+    artifact "<b>webfrontend</b>\n<size:11>nginx, 2 replicas</size>\n<size:11>app.artadmin.at</size>" as web
+    artifact "<b>apiservice</b>\n<size:11>ASP.NET Core, 2 replicas</size>\n<size:11>api.artadmin.at</size>" as api
     artifact "<b>keycloak</b>\n<size:11>identity provider</size>\n<size:11>auth.artadmin.at</size>" as kc
-    database "<b>postgres</b>\n<size:11>PostgreSQL 13</size>" as pg
-    database "<b>elasticsearch</b>" as es
+    artifact "<b>landing page</b>\n<size:11>+ contact service</size>\n<size:11>artadmin.at</size>" as landing
+    database "<b>postgres</b>\n<size:11>PostgreSQL 18 + pgvector</size>" as pg
+    database "<b>elasticsearch</b>\n<size:11>+ Kibana</size>\n<size:11>kibana.artadmin.at</size>" as es
     database "<b>minio</b>\n<size:11>s3.artadmin.at</size>" as minio
     database "<b>redis</b>" as redis
     database "<b>postgres</b>\n<size:11>for Keycloak</size>" as kcdb
+    component "<b>CronJob backup</b>\n<size:11>restic, every 6 h</size>" as backup #EDEDED
   }
 
   frame "namespace monitoring" as mon {
@@ -29,7 +31,12 @@ node "Kubernetes cluster <size:11>(k3s)</size>" as cluster {
   }
 }
 
+node "Docker Compose <size:11>(same server)</size>" as compose {
+  artifact "<b>Mailcow</b>\n<size:11>mail server</size>\n<size:11>virus scanner, spam filter</size>" as mailcow
+}
+
 cloud "<b>OpenRouter</b>\n<size:11>LLM provider</size>" as llm
+database "<b>restic repository</b>\n<size:11>off-cluster workstation</size>" as repo #D9D9D9
 
 browser -[hidden]right- phone
 phone -[hidden]right- measure
@@ -38,6 +45,7 @@ measure -[hidden]right- llm
 traefik --> web
 traefik --> api
 traefik --> kc
+traefik --> landing
 web -[hidden]right- api
 phone --> traefik : HTTPS
 
@@ -48,8 +56,14 @@ api --> redis
 kc --> kcdb
 redis -[hidden]right- kcdb
 
+backup ..> pg : dump
+backup ..> minio : copy
+backup .right.> repo : restic
+
 es -[hidden]down- alloy
 api ..> alloy : OTLP
 alloy -right-> obs
 api .up.> llm : HTTPS
+kc ..> mailcow : SMTP
+obs ..> mailcow : SMTP
 @enduml

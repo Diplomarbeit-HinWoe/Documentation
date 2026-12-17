@@ -473,6 +473,70 @@ Otherwise, square rings with a distance of up to 15\,px around the original poin
 
 \section{Authentication, Authorization and Auditability}\label{sec:implementation:auth}
 
-\section{Deployment and Operations}\label{sec:implementation:deployment}
+\section{Deployment and Operations \cite{deployment-language-cleanup}}\label{sec:implementation:deployment}
+
+The software solution ArtAdmin is primarily a web application that runs on a server owned by the supplier of the software. The services are deployed through Docker images. In the production environment, the entire stack is deployed on a k3s server to support many requests and to allow easy administration of the applications. K3s is used in favor of k8s because it has smaller requirements (512\,MB RAM vs.\ 2\,GB) \cite{k3s-requirements,k8s-kubeadm-install} and is easier to set up \cite{k3s-docs}. Furthermore, the configuration files are intercompatible, which means that one configuration can be used for both systems \cite{k3s-docs}. The resulting production setup is shown in Fig.~\ref{fig:deployment-production}.
+
+\begin{figure}[p]
+	\centering
+	\includegraphics[width=\textwidth,height=0.86\textheight,keepaspectratio]{pics/deployment-production.png}
+	\caption{Production deployment on the Kubernetes cluster. Source: \cite{deployment-diagram}}
+	\label{fig:deployment-production}
+\end{figure}
+
+\subsection{Cluster Layout and Namespaces}\label{sec:implementation:deployment:cluster}
+
+The deployment is split into two namespaces, \texttt{monitoring} and \texttt{prod}. In the namespace \texttt{prod} \cite{k8s-namespaces}, the core application with the search and authentication service is defined. All ConfigMaps \cite{k8s-configmap} and Secrets \cite{k8s-secret} are also defined here, and all runtime information, such as which authentication server is used, is injected via Secrets and ConfigMaps. Furthermore, the PersistentVolumeClaims are defined in this namespace. They reference PersistentVolumes \cite{k8s-persistent-volumes}, which are mounted to folders on the server.
+
+\subsection{Availability and Network Exposure}\label{sec:implementation:deployment:exposure}
+
+\begin{samepage}
+The backend and the frontend run with two replicas to increase the availability \cite{k8s-deployment}, so that if one pod crashes for some reason, the other can still handle the traffic. The k3s cluster exposes the software via IngressRoutes, which are protected by TLS. The certificates are handled automatically by the Traefik ingress of k3s \cite{k3s-networking,traefik-acme}, so all domain routes are protected. This architecture exposes every application through its own subdomain:
+
+\begin{compactitem}
+	\item \texttt{artadmin.at}: landing page
+	\item \texttt{app.artadmin.at}: web frontend
+	\item \texttt{api.artadmin.at}: backend
+	\item \texttt{auth.artadmin.at}: Keycloak
+	\item \texttt{s3.artadmin.at}: MinIO
+\end{compactitem}
+\end{samepage}
+
+The subdomains \texttt{monitoring.artadmin.at} and \texttt{kibana.artadmin.at} are configured so that they are only accessible via VPN. For the VPN, Tailscale \cite{tailscale-overview} is used on this server because the setup and management are fairly easy and there are integrations to connect the GitHub CI/CD to the server \cite{tailscale-github-action}, so that the rollout of new images is only possible via Tailscale.
+
+\subsection{Monitoring and Alerting}\label{sec:implementation:deployment:monitoring}
+
+In the namespace \texttt{monitoring}, Grafana is deployed. Grafana visualizes monitoring data \cite{grafana-intro} that is sent by the API via OTLP \cite{otlp-spec} to this application. It makes it possible to quickly see whether ArtAdmin produces errors and to monitor the request times. With the help of Loki \cite{loki-overview}, the logs can be viewed in Grafana, and with the help of Prometheus \cite{prometheus-overview}, the request times can be analyzed. Furthermore, a notification via email is set up so that the administrators are notified if something is wrong.
+
+One known issue with this setup is that the monitoring software runs on the same device as the core application. If the server crashes, nobody gets notified because Grafana is also down.
+
+\subsection{Rollout and Release Process}\label{sec:implementation:deployment:rollout}
+
+Rollouts to production happen primarily via the GitHub CI/CD on the branch \texttt{production}. If something is merged onto this branch, the new Docker images are built with the image tag \texttt{production} and rolled out. To merge something onto this branch, a pull request with a review is required, so that at least two developers know about the new release.
+
+The branch \texttt{main} is built after each merged pull request with the image tag \texttt{latest} and rolled out to the test server. There, the system is set up exactly like the production system, to test the latest changes. The database migrations happen automatically. If a deployment does not work, an administrator has to manually undo the rollout on the cluster and undo the migration.
+
+\subsection{Backup}\label{sec:implementation:deployment:backup}
+
+Every six hours, a backup of the production server is made and sent to another server. This makes it possible to retrieve the information if, for some reason, the production server crashes and information gets lost. For this purpose, restic is used, which only saves the increments since the last backup \cite{restic-references}. Another advantage is that the backup is encrypted \cite{restic-references}.
+
+The MinIO bucket and both Postgres servers are backed up. Elasticsearch is not backed up because it is just a partial duplicate of the Postgres data, so it can be restored at any time if the data is in the database.
+
+\subsection{Mail Server and Resource Requirements}\label{sec:implementation:deployment:mail}
+
+Besides the k3s cluster, an installation of Mailcow \cite{mailcow-docs} runs on this server via Docker. The setup via Docker Compose was kept there because the configuration is simpler and documentation exists. Mailcow is a mail server that is needed for the email resets and the notifications from Grafana.
+
+This entire system needs about 12\,GB of RAM, while Mailcow uses the most with 5\,GB because of the virus scanner and the spam filter \cite{mailcow-readme}. The server that is used is hosted by Netcup and costs about 30\,\texteuro{} per month.
+
+\subsection{Local Orchestration with Aspire}\label{sec:implementation:deployment:aspire}
+
+\begin{figure}[htbp]
+	\centering
+	\includegraphics[width=14.8cm,height=0.86\textheight,keepaspectratio]{pics/deployment-local-aspire.png}
+	\caption{Local development environment started by the Aspire AppHost.}
+	\label{fig:deployment-local}
+\end{figure}
+
+
 
 \section{Testing Concept and Traceability}\label{sec:implementation:testing}
