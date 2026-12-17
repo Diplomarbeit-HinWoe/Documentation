@@ -294,16 +294,7 @@ determine whether they meet the requirements of the application.
 
 \subsection{Hardware, Software and Measurement Principle}\label{sec:implementation:camera:hardware}
 
-Stereoscopic Depth Cameras or 3D Cameras work like the human eyes. They have 2 Cameras which are distanced from another with a fixed Distance. The camera which has been chosen in the previous chapter the Intel Realsense D456 works with the D450 Module \ref{fig:camera:d456-components}. This Module consists of 2 Camera sensors \ref{tab:camera:d450-imager} which only output a grayscale image for the colors the RGB Imager is needed because the graysclae cameras can capure better the near IR light wich is projected by the IR Projector. This laser is needed because classic stereoscopic cameras which only consits of 2 imagers struggle with resolving the depth on unstructured surfaces. For that reason the IR Projector projects a for the human beeing unseeable, random dot pattern on the object to give it some stucture.
-
-As brifly mentioned before the calculation of the distance works with sterio matich that is fining the same point until where the distance should get calculated in both images and than calculating the diaprity. The Disparity  $d$ is the shift in pixels from the original image. Futhermore the focal length of the camera is needed which means in this case $f=1.93mm \approx 643.3 $ \ref{tab:camera:d450-imager}. The last parameter which is needed to calculate the distance is the baseline that is the distance between the 2 Imager. As stated in the datasheet \cite{rs_datasheet} of the camera that is $B=95mm$. The formula to calculate the distance $z$ is:
-
-\begin{equation}
-	z = \frac{f \cdot B}{d}
-	\label{eq:camera:depth}
-\end{equation}
-
-Everythign describted befrore happends on the internal vision chip asic of the camera. The next problem is how to get from 2 points which have x,y and z coordinates given from the camera. It isn't as trivial as is may seem because you have to consider the pich of the camera because when working with it, it will probabably never be excaclty leveled. First step to retriving the information, the camera has a built in accelerometer so that was fairly easy. The hard part was coming up with a formula to calcualte the distances level to the ground. Futhermore a second formula was needed to calculate the hight of the object from the floor. 
+Stereoscopic depth cameras, or 3D cameras, work like human eyes. They have two cameras that are separated from each other by a fixed distance. The camera chosen in the previous section, the Intel RealSense D456, works with the D450 module, see Fig.~\ref{fig:camera:d456-components}. This module consists of two camera sensors, see Tab.~\ref{tab:camera:d450-imager}, which only output a grayscale image. For the colors, the RGB imager is needed, because the grayscale cameras can capture the near-IR light projected by the IR projector better. This projector is needed because classic stereoscopic cameras, which only consist of two imagers, struggle to resolve the depth of unstructured surfaces. For that reason, the IR projector projects a random dot pattern, invisible to the human eye, onto the object to give it some structure.
 
 \begin{figure}[htbp]
 	\centering
@@ -338,6 +329,13 @@ Everythign describted befrore happends on the internal vision chip asic of the c
 	\end{tabular}
 \end{table}
 
+As briefly mentioned before, the distance is calculated with stereo matching, which means finding the point whose distance should be calculated in both images and then calculating the disparity, see Fig.~\ref{fig:camera:stereo-triangulation}. The disparity $d$ is the shift in pixels from the original image. Furthermore, the focal length of the camera is needed, which in this case is $f = 1.93\,\mathrm{mm} \approx 643.3\,\mathrm{px}$, see Tab.~\ref{tab:camera:d450-imager}. The last parameter needed to calculate the distance is the baseline, which is the distance between the two imagers. As stated in the datasheet of the camera \cite{rs_datasheet}, it is $B = 95\,\mathrm{mm}$. The distance $z$ is calculated as follows:
+
+\begin{equation}
+	z = \frac{f \cdot B}{d}
+	\label{eq:camera:depth}
+\end{equation}
+
 \begin{figure}[htbp]
 	\centering
 	\includegraphics[width=0.5\textwidth]{pics/stereo-triangulation.png}
@@ -345,26 +343,27 @@ Everythign describted befrore happends on the internal vision chip asic of the c
 	\label{fig:camera:stereo-triangulation}
 \end{figure}
 
-\begin{figure}[htbp]
-	\centering
-	\includegraphics[width=\textwidth]{pics/height-calculation.png}
-	\caption{Geometric construction for calculating the height of an object point with a tilted camera.}
-	\label{fig:camera:height-calculation}
-\end{figure}
+One problem still exists: because the RGB imager is physically separated from the imagers that provide the data for the distance calculation, the image of the depth imagers does not match the image of the RGB imager. To enable the functionality of clicking on a spot in the RGB image and calculating the distance to the correct point, the depth map has to be aligned with the image. This happens inside the librealsense library, which is an abstraction layer above the camera. It uses factory-calibrated parameters for the alignment.
 
-% TODO (text): introduce the deprojection of a pixel (u, v) to the camera coordinate pos_y; source: RealSense projection docs / OpenCV pinhole model
+To obtain the 3D information from a 2D pixel $(u,v)$, the library performs a 2D-to-3D deprojection via the method \texttt{rs2\_deproject\_pixel\_to\_point}. It uses a formula similar to the distance calculation, and $z$ itself is calculated with Equation~\eqref{eq:camera:depth}. Furthermore, the principal point $(c_x, c_y)$, which is set by the calibration of the camera (ideally at the center of the image), is needed to shift the image to the optical center of the camera:
+
 \begin{equation}
-	\mathit{pos}_y = -\frac{(v - c_y) \cdot z}{f_y}
+	x = \frac{(u - c_x) \cdot z}{f_x}, \qquad
+	y = \frac{(v - c_y) \cdot z}{f_y}
 	\label{eq:camera:deprojection}
 \end{equation}
 
-% TODO (text): explain the tilt angle from the accelerometer (gravity vector a_x, a_y, a_z, mounting offset 90°); source: NXP AN3461
+The depth calculation described before happens on the internal vision ASIC of the camera, while the alignment and the deprojection are performed by the librealsense library on the host. The next problem is how to get from two points with the $x$, $y$ and $z$ coordinates given by the camera to the actual measurement. This is not as trivial as it may seem, because the pitch of the camera has to be considered: when working with the camera, it will probably never be exactly level. The pitch is retrieved from the built-in accelerometer of the camera. In addition, a formula is required to calculate the distances level to the ground. A second formula is required to calculate the height of the object above the floor.
+
+The accelerometer does not directly output the pitch of the camera. By its nature, an accelerometer measures the gravitational acceleration vector $\mathbf{a} = (a_x, a_y, a_z)$. Using the vertical and the forward components, the pitch can be calculated, see Equation~\eqref{eq:camera:tilt}. The operation $\operatorname{atan2}(a_y, a_z)$ is used instead of the plain $\arctan$ to avoid divisions by zero and to preserve the correct sign. Furthermore, $90^\circ$ is added, because otherwise a perfectly level camera would report $-90^\circ$, which would break Equation~\eqref{eq:camera:height-distance}.
+
 \begin{equation}
 	\alpha = -\left(\operatorname{atan2}(a_y, a_z) + 90^\circ\right)
 	\label{eq:camera:tilt}
 \end{equation}
 
-% TODO (text): explain the derivation step by step with reference to Fig. height-calculation
+To calculate the height of a point using the Intel RealSense D456, one constant has to be measured manually: the actual height of the camera above the floor, $h_e$. All other parameters, such as the pitch, the coordinates and the distance, are calculated by the camera. In Fig.~\ref{fig:camera:height-calculation}, the y-coordinate of the point relative to the camera is labeled $\mathit{pos}_y$ and the distance is labeled $d$. The line $\mathit{sl}$ represents the sight line of the camera, which is the reference to which the librealsense library calculates all of the information. The pitch of the camera is given as $\alpha$, and the resulting height is shown as $h$. Based on this geometric construction, the height $h$ is derived as shown in Equation~\eqref{eq:camera:height-distance}.
+
 \begin{align}
 	\sqrt{d^2 - \mathit{pos}_y^2} &= z && (\beta = 90^\circ) \notag \\
 	\delta &= \alpha && (g \parallel i) \notag \\
@@ -378,11 +377,55 @@ Everythign describted befrore happends on the internal vision chip asic of the c
 	\label{eq:camera:height-distance}
 \end{align}
 
-% TODO (text): explain that ArtMeasure uses the depth z directly (calc_height, measurement.py:30)
-\begin{equation}
-	h = h_e + \mathit{pos}_y \cos\alpha - z \sin\alpha
-	\label{eq:camera:height}
-\end{equation}
+\begin{figure}[htbp]
+	\centering
+	\includegraphics[width=\textwidth]{pics/height-calculation.png}
+	\caption{Geometric construction for calculating the height of an object point with a tilted camera.}
+	\label{fig:camera:height-calculation}
+\end{figure}
+
+The application supports measurements in all kinds of dimensions:
+
+\begin{description}
+	\item[3D Distance] is the distance between two points, taking all three dimensions into account.
+	\begin{align}
+		d = \sqrt{ \Delta x ^2 + \Delta y^2 + \Delta z^2}
+	\end{align}
+
+	\item[XY Distance] is the distance that ignores depth. It is used, for example, to calculate the diagonal of a framed painting, where the depth of the frame must not be included.
+	\begin{align}
+		d = \sqrt{ \Delta x ^2 + \Delta y^2}
+	\end{align}
+
+	\item[XZ Distance] is the distance that ignores height. It is used, for example, to calculate the footprint of a statue whose bottom cannot be captured.
+	\begin{align}
+		d = \sqrt{ \Delta x ^2 + \Delta z^2}
+	\end{align}
+
+	\item[Dimensional Distance] is used to calculate the distance in only one dimension, for example only the height of an object.
+\end{description}
+
+The following methods are from the librealsense library. They are the most essential ones; the application uses more than those listed, but these show how the library is set up and used. Since the application is written in Python, it can be built and run on any common operating system. One requirement still exists: the 3D camera has to be connected to the device via USB~3.
+
+\begin{description}[style=nextline, leftmargin=2em]
+	\item[\texttt{config.enable\_stream(stream\_type, width, height, format, framerate)}]
+	``Enable a device stream explicitly, with selected stream parameters. The method allows the application to request a stream with specific configuration.'' \cite[pyrs\_pipeline.cpp]{rs_python_wrapper}
+
+	The streams are configured to use the maximum resolution of $1280 \times 720$ for the depth stream and $1280 \times 800$ for the color stream; both run at 30\,FPS.
+
+	\item[\texttt{pipeline.start(config)}]
+	``Start the pipeline streaming according to the configuraion [sic].'' \ldots\ ``The pipeline selects and activates the device upon start, according to configuration or a default configuration.'' \cite[pyrs\_pipeline.cpp]{rs_python_wrapper}
+
+	\item[\texttt{depth\_sensor.get\_depth\_scale()}]
+	``Retrieves mapping between the units of the depth image and meters.'' \cite[pyrs\_sensor.cpp]{rs_python_wrapper}
+
+	\item[\texttt{pipeline.wait\_for\_frames(timeout\_ms)}]
+	``Wait until a new set of frames becomes available. The frames set includes time-synchronized frames of each enabled stream in the pipeline.'' \cite[pyrs\_pipeline.cpp]{rs_python_wrapper}
+
+	\item[\texttt{rs.align(align\_to).process(frames)}]
+	``Performs alignment between depth image and another image.'' \ldots\ ``Run thealignment [sic] process on the given frames to get an aligned set of frames'' \cite[pyrs\_processing.cpp]{rs_python_wrapper}
+\end{description}
+
 
 \begin{figure}[htbp]
 	\centering
@@ -390,6 +433,10 @@ Everythign describted befrore happends on the internal vision chip asic of the c
 	\caption{Processing steps from image capture to the stored measurement, split into the RealSense D456, the librealsense SDK on the host, and ArtMeasure. Source: \cite{rs_datasheet,camera-pipeline-diagram}}
 	\label{fig:camera:pipeline}
 \end{figure}
+
+\subsection{Object Segmentation and Depth-Based Edge Refinement}
+\label{sec:implementation:camera:segmentation}
+
 
 \subsection{Data Quality and Measurement Uncertainty}\label{sec:implementation:camera:quality}
 
