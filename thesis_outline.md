@@ -276,11 +276,24 @@ Expected length: 15–22 pages
 - Integrity protection and its limitations.
 - Precise use of terms such as *traceable*, *tamper-evident* and *tamper-resistant* instead of claiming absolute forgery protection.
 
-- [W]
-  - Chatbot security:
-  - Sandboxed script execution environment.
-  - Approval workflow for chatbot-generated changes (flagged records not visible until approved).
-  - Read-only database access for queries vs. write access requiring confirmation.
+- [W] ArtPilot (AI copilot) security concept:
+  - Implemented on `main` (see `openspec/specs/artpilot-copilot/spec.md`):
+    - The copilot never changes live records directly: it reads/searches and opens forms with prefilled values that the user saves; imports only create quarantined AI drafts or change proposals (see below).
+    - It reads with the user's own permissions in the active institution ("sees only what the user sees").
+    - AI is enabled per institution; only global administrators switch it; requests are rejected (403) before the provider is contacted.
+    - Only configured models are accepted (400 otherwise).
+    - Answers load no remote media until the user clicks (data-exfiltration / tracking protection).
+  - AI importer (branch `371-ai-importer`, #559, source of truth: `openspec/specs/ai-import/spec.md` and the archived OpenSpec changes on that branch):
+    - Import scripts are written by the LLM in Python and run in the browser in the Monty WASM sandbox inside a Web Worker: no file system, no network, only whitelisted host functions.
+    - Resource limits: 10 min wall clock, caps on staged records, lookups, table rows/cells, file sizes and photo attachments (`script-limits.ts`).
+    - Preview first: every run is a server-side dry run unless explicitly persisted; persisting requires a successful preview of the exact same script and operations (operations hash).
+    - Approval only through the "Approve import" button, never through a chat message or a tool call, so the model cannot approve itself.
+    - Quarantine: imported records are AI drafts (`Status.Generated`); they and their photos are invisible in search, photo search and live records until accepted. Live records never refer to AI drafts.
+    - Changes to existing records only as AI change proposals with a stored diff; applied at most once and refused if the target changed after the proposal (optimistic concurrency).
+    - Separate permissions: the `Ai` role creates drafts, the `Draft` role accepts or discards them.
+    - Tenant isolation: drafts and their photos belong to the active institution (404 otherwise); chat files kept in the browser are restored only for the same user and institution.
+  - Data-protection aspect: which data is sent to the external LLM provider (OpenRouter); ZIP archives stay in the browser, only single photos are uploaded.
+- [W] Photo search security: tenant scope and entity-access filtering in SQL before the result limit; unreadable images reported as client errors without internal details.
 - Integrity protection and its limitations.
 - Precise use of terms such as *traceable*, *tamper-evident* and *tamper-resistant* instead of claiming absolute forgery protection.
 ---
@@ -636,10 +649,13 @@ Committed runs and reports: `docs/reid-evaluation/` (abo-furniture-120, improvem
   - Authentication and authorization tests.
   - Media and measurement-data persistence.
   - Requirement coverage.
-  - API response behaviour.
-    - Chatbot query accuracy and relevance.
-    - Sandboxed script execution reliability.
-    - Approval workflow usability.
+  - ArtPilot [W]:
+    - Query accuracy and relevance of answers.
+    - Quality of AI-prefilled forms (AI fill from photo and description).
+    - Enforcement of the security requirements (no saving, user permissions, AI gate, model allow-list).
+    - AI importer: import of a real collection spreadsheet / photo archive (records created, mapping errors, manual corrections needed, time saved vs. manual entry).
+    - Sandbox and limits: behaviour on timeouts, oversized files, aborted runs.
+    - Approval and draft-review workflow usability; correctness of accept/discard (nothing left behind, nothing visible before acceptance).
 - Usability and workflow evaluation:
   - Selection and description of participants.
   - Moderated or unmoderated test method.
