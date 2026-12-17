@@ -119,19 +119,26 @@ Expected length: 12–18 pages
 
 #### 2.4.2 Approaches to object identification
 
-- Exact duplicate detection:
-  - File hashes and their suitability for byte-identical files.
-  - Limitations when images are resized, recompressed or edited.
-- Near-duplicate detection:
-  - Perceptual hashes.
-  - Robustness and limitations under cropping, rotation and lighting changes.
+- Terminology: *instance re-identification* (finding the same physical object again from a new photo) vs. category recognition vs. duplicate-file detection. ArtAdmin implements re-identification ("photo search"), not an automatic duplicate warning.
+- Exact and near-duplicate detection (literature context only, not evaluated in the project):
+  - File hashes for byte-identical files; perceptual hashes for resized/recompressed copies.
+  - Why both fail for a new photo of the same object (other viewpoint, lighting, background).
+- Global hand-crafted descriptors:
+  - Colour and texture histograms (HSV histogram, LBP).
+  - Evaluated as baseline `histogram` in the project.
 - Local image features:
-  - Feature points and descriptors.
-  - Suitability for partial matches and changed viewpoints.
+  - Keypoints and descriptors (ORB, SIFT/RootSIFT), ratio test, RANSAC spatial verification.
+  - Suitability for planar/rigid scenes vs. 3D objects under large viewpoint changes.
+  - Evaluated as baselines `orb` and `rootsift`.
 - Deep image embeddings:
-  - Feature extraction using pretrained or domain-adapted models.
-  - Similarity metrics such as cosine similarity.
-  - Need for threshold calibration and human verification.
+  - Self-supervised Vision Transformers (DINOv2) as general-purpose instance-retrieval features.
+  - Cosine similarity on L2-normalised embeddings; vector search (exact KNN vs. approximate indexes such as HNSW).
+  - Fine-tuning vs. a lightweight learned projection head on frozen features (supervised contrastive loss).
+  - Patch-level (local) features of ViTs for fine-grained discrimination of near-identical objects.
+- Re-identification evaluation practice:
+  - Gallery/query protocol, rank-k/CMC, mAP, mINP, development/test split.
+- Need for score calibration and human verification: a similarity score is not proof of identity.
+- Sources: start from the papers named in the "Related work in brief" sections of `docs/reid-evaluation/improvement-study/README.md` (§10) and `twin-study/README.md` (§13) in the ArtAdmin repo, then find and cite the primary publications (DINOv2, RootSIFT, spatial verification, query expansion, mINP, supervised contrastive learning, Platt scaling).
 
 ### 2.5 Approaches to 3D measurement [H]
 
@@ -187,10 +194,15 @@ Expected length: 15–22 pages
   - Upload and manage images and documents.
   - Perform a measurement with the depth camera.
   - Search using text, metadata and filters.
-  - Search for visually similar objects.
+  - Find an existing object from a photo (photo search / re-identification, upload or phone camera).
   - Inspect the history of changes.
-  - Interact with the chatbot for natural-language queries.
-  - Review and approve pending changes from chatbot-executed import scripts.
+  - Interact with ArtPilot (AI copilot) for natural-language queries and prefilled create/edit forms (AI fill from photo and description).
+  - Import existing collection data (spreadsheets, Word documents, ZIP photo archives) with ArtPilot: preview, approve, then review the created AI drafts.
+  - Review AI drafts and AI change proposals on the drafts page: accept, edit or discard.
+- Role-specific capabilities relevant to these use cases:
+  - Photo search requires the `ViewEntities` policy and only returns objects of the active institution.
+  - ArtPilot is available only where the institution's AI setting is on (switched by global administrators).
+- Form-usability decisions for collection staff (object create form, #914–#934): required fields first, collapsible optional details, sticky form actions, jump to missing field, save-and-create-next, remembered room/source, single tag field, measurement presets.
 
 ### 3.3 Decision methodology and data model [H]
 
@@ -264,13 +276,24 @@ Expected length: 15–22 pages
 - Integrity protection and its limitations.
 - Precise use of terms such as *traceable*, *tamper-evident* and *tamper-resistant* instead of claiming absolute forgery protection.
 
-- [W]
-  - Chatbot security:
-  - Sandboxed script execution environment.
-  - Approval workflow for chatbot-generated changes (flagged records not visible until approved).
-  - Read-only database access for queries vs. write access requiring confirmation.
-- Integrity protection and its limitations.
-- Precise use of terms such as *traceable*, *tamper-evident* and *tamper-resistant* instead of claiming absolute forgery protection.
+- [W] ArtPilot (AI copilot) security concept:
+  - Implemented on `main` (see `openspec/specs/artpilot-copilot/spec.md`):
+    - The copilot never changes live records directly: it reads/searches and opens forms with prefilled values that the user saves; imports only create quarantined AI drafts or change proposals (see below).
+    - It reads with the user's own permissions in the active institution ("sees only what the user sees").
+    - AI is enabled per institution; only global administrators switch it; requests are rejected (403) before the provider is contacted.
+    - Only configured models are accepted (400 otherwise).
+    - Answers load no remote media until the user clicks (data-exfiltration / tracking protection).
+  - AI importer (branch `371-ai-importer`, #559, source of truth: `openspec/specs/ai-import/spec.md` and the archived OpenSpec changes on that branch):
+    - Import scripts are written by the LLM in Python and run in the browser in the Monty WASM sandbox inside a Web Worker: no file system, no network, only whitelisted host functions.
+    - Resource limits: 10 min wall clock, caps on staged records, lookups, table rows/cells, file sizes and photo attachments (`script-limits.ts`).
+    - Preview first: every run is a server-side dry run unless explicitly persisted; persisting requires a successful preview of the exact same script and operations (operations hash).
+    - Approval only through the "Approve import" button, never through a chat message or a tool call, so the model cannot approve itself.
+    - Quarantine: imported records are AI drafts (`Status.Generated`); they and their photos are invisible in search, photo search and live records until accepted. Live records never refer to AI drafts.
+    - Changes to existing records only as AI change proposals with a stored diff; applied at most once and refused if the target changed after the proposal (optimistic concurrency).
+    - Separate permissions: the `Ai` role creates drafts, the `Draft` role accepts or discards them.
+    - Tenant isolation: drafts and their photos belong to the active institution (404 otherwise); chat files kept in the browser are restored only for the same user and institution.
+  - Data-protection aspect: which data is sent to the external LLM provider (OpenRouter); ZIP archives stay in the browser, only single photos are uploaded.
+- [W] Photo search security: tenant scope and entity-access filtering in SQL before the result limit; unreadable images reported as client errors without internal details.
 ---
 
 ## 4. Technical Description
@@ -329,14 +352,33 @@ Expected length: 35–50 pages
 - Versioning and audit records.
 - Pending-import entities: temporary storage for chatbot-generated changes awaiting approval.
 
-#### 4.2.3 ArtPilot architecture
- Chatbot integration:
-  - LLM service connection and prompt engineering.
-  - Database query generation and validation.
-  - Sandboxed script execution environment (e.g., isolated container or restricted runtime).
-  - Approval workflow: flagged imports stored separately until user confirmation.
-  - Security measures: query parameterization, resource limits, timeout handling.
-- Request validation and error handling.
+#### 4.2.3 ArtPilot architecture and AI importer [W, to confirm with Jonas]
+
+Source of truth for the importer: branch `371-ai-importer` (#559), `openspec/specs/ai-import/spec.md`.
+
+- Copilot architecture:
+  - Angular copilot panel with tool calling; LLM requests via the backend `CopilotService` to OpenRouter; allow-listed models; per-institution AI gate.
+  - Tools instead of generated SQL: `search_records`, `list_records`, `get_record`, `get_create_schema`, `open_create_form`, `open_edit_form`, `navigate`, `configure_dashboard`, `view_images`, `convert_file_to_markdown` (MarkItDown), `extract_images_from_document`, `run_import_script`, `update_draft`, …
+  - Reads with the user's own permissions; direct record changes only through forms the user saves.
+  - Vision: up to 8 photos per request; text description fallback for models without image input.
+  - Speech-to-text input and AI autocomplete of the object form (AI fill near photo and description).
+- Import-script execution:
+  - Python executed in the Monty WASM sandbox in a Web Worker; host functions such as `list_files`, `read_table`, document reading, `emit`, `attach_image`, lookups.
+  - `ref:<key>` markers link records created in the same run (e.g. new event type plus its events).
+  - Limits and abort handling (`script-limits.ts`); progress reporting; photo upload not cut off by the time limit and stoppable.
+- Large-file handling in the browser:
+  - Own ZIP central-directory reader over `Blob.slice` (ZIP64, CP437/UTF-8 names, deflate via `DecompressionStream`); virtual file ids `<archive>::<path>`; LRU cache of extracted entries.
+  - Decision against JSZip / zip.js / fflate (memory, bundle size, licence audit).
+  - Chat files persisted in browser storage so an import survives a page reload.
+- Preview → approval → persist workflow:
+  - Dry run validated on the server; preview overview (records per type, photos, failures) next to the chat input.
+  - Approval bound to the exact script and operations; persisting in chunks of 100 via `POST /api/v1/ai-drafts/bulk`.
+- AI drafts and change proposals (backend):
+  - AI drafts as records with `Status.Generated`; accept cascades children (attributions, materials, measurements, photos, event agents) to Active and indexes them like regular creates; discard removes everything created only for the draft and refuses drafts that are still referenced.
+  - `AiChangeProposal` (target, proposed values, diff, `TargetUpdatedAt`, `ProposalStatus` Pending/Accepted/Rejected); concurrency-safe accept.
+  - Inventory numbers from the source are kept; duplicates reported in the preview.
+  - Endpoints under `/api/v1/ai-drafts` with `Ai` vs. `Draft` policies.
+- Request validation and error handling (draft-reference errors, refused unarchive).
 
 ### 4.3 Data storage and search [H]
 
@@ -359,33 +401,48 @@ Expected length: 35–50 pages
 - Indexing workflow and consistency behaviour.
 - Search limitations and operational considerations.
 
-### 4.4 Image similarity search [W]
+### 4.4 Image similarity search (object re-identification) [W]
 
-#### 4.4.1 Processing pipeline
+Primary source: `docs/agent-notes/object-reidentification.md` and the studies in `docs/reid-evaluation/` (ArtAdmin repo). Figure: `diagrams/reid-pipeline.puml`.
 
-- Image upload.
-- Validation and normalization.
-- Optional resizing, cropping or background handling.
-- Feature or embedding extraction.
-- Storage and indexing of representations.
-- Query-time retrieval.
-- Ranking and result presentation.
+#### 4.4.1 Processing pipeline and feature extraction
 
-#### 4.4.2 Similarity computation and robustness
+- Request path: `POST /api/v1/reid/search` (multipart photo, top-k) → `ImageReIdentificationService` (ArtVision) → result entities with score; frontend in global search overlay / image search dialog.
+- Model: DINOv2 ViT-S/14 exported to ONNX, 224 px input, run with ONNX Runtime in .NET.
+  - Trained re-ID projection head baked into the export: `W · [l2n(CLS), l2n(GeM(patch tokens))]`, 768 → 384 dimensions.
+  - Why 224 px instead of 518 px (6.5× faster, not more accurate); why no flip TTA anymore.
+- Preprocessing (`ObjectTrimLetterbox`):
+  - Crop multi-object catalogue photos to the largest object.
+  - Trim uniform background, letterbox instead of centre crop (centre crop cut off wide/tall objects).
+  - ImageNet normalisation, L2-normalised embedding.
+- Query object isolation (query side only): locate the object from the first pass's patch tokens and embed a crop again for cluttered photos; why it is not applied to gallery images.
+- Model compatibility check at startup (stops the API on a wrong embedding size); extractor name as cache/version key.
 
-- Cosine similarity and/or Euclidean distance.
-- Normalization assumptions.
-- Threshold selection.
-- Candidate ranking.
-- Difference between exact duplicates, near duplicates and semantically similar objects.
-- Robustness considerations:
-  - Perspective changes.
-  - Lighting and shadows.
-  - Background variation.
-  - Cropping and scale.
-  - Object ageing and surface changes.
-  - Similar-looking but distinct objects.
-- Note: No claim should be made that image similarity alone proves object identity.
+#### 4.4.2 Gallery storage and retrieval
+
+- `ResourceEmbeddings` table with pgvector `vector(384)`, one row per image and extractor, tenant-scoped.
+- Exact cosine KNN in PostgreSQL (`ORDER BY embedding <=> q`), tenant scope, archive and MIME filtering and entity access applied in SQL before the limit.
+- Decision: exact scan instead of an ANN index (HNSW) for current gallery sizes; when to switch.
+- Asynchronous embedding backfill (hosted service): upload no longer blocks on inference (#738), trigger coalescing, batch size, advisory lock across replicas, failure table with retry backoff and max attempts.
+- Rollout of a model/head change: re-embedding, old rows as rollback.
+
+#### 4.4.3 Ranking, twin discrimination and score calibration
+
+- Grouping by entity: best image per object, top-k objects (matches what the user sees).
+- Twin stage for identical objects with individual marks (scratch, label, stain):
+  - Contrastive patch re-ranking (`TwinDiscriminator`, `TwinReRanker`).
+  - Safeguards: twin gate on catalogue-photo cosine (τ 0.91), blending (β 0.2), clean-photo preference.
+  - Trade-off between twin accuracy and normal search (aggressive vs. conservative operating point).
+- Score calibration: cosine → calibrated percentage for the first card (Platt-scaled knots), remaining cards share the rest, twins share the first card's score; scores never increase down the list.
+- UI score bands (≥ 80 Excellent, ≥ 60 Good, ≥ 40 Fair, else Weak) and what "80 %" means.
+
+#### 4.4.4 Robustness and limitations
+
+- Perspective, lighting, background clutter, cropping/zoom, multi-object photos.
+- Similar-looking but distinct objects; identical series pieces.
+- Objects not in the catalogue (open-set): look-alikes may still be shown with a high score.
+- Classical OpenCV pipelines (histogram, ORB, RootSIFT) exist in ArtVision only as evaluation baselines; migration from Emgu.CV (GPL) to OpenCvSharp (Apache-2.0) (#788).
+- Note: No claim should be made that image similarity alone proves object identity; the user always confirms.
 
 ### 4.5 Depth camera and 3D measurement [H]
 
@@ -476,11 +533,15 @@ Expected length: 35–50 pages
 
 ### 4.8 Testing concept and traceability [W]
 
-- Test levels and their purposes.
-- Requirement-to-test mapping.
-- Test data management.
-- Reproducibility of measurement experiments.
-- Separation of development tests from final evaluation.
+- Test levels and their purposes: unit tests (`ArtAdmin.UnitTests`), integration tests with Aspire and a real PostgreSQL/pgvector container (`ArtAdmin.AspireTests`, e.g. `ImageReIdentificationTests`, draft and copilot tenant tests), frontend tests (Angular), end-to-end tests (Playwright, if used).
+- Requirement-to-test mapping: OpenSpec requirements and scenarios (`openspec/specs/*`) as testable requirements.
+- CI pipeline: what runs on every pull request.
+- Re-ID evaluation harness (`ArtAdmin.ReIdEvaluation`) as a separate, local-only tool, deliberately kept out of the solution and CI; it uses the production ArtVision classes.
+- AI importer tests: draft workflow and tenant isolation (Aspire), accept/discard cascades, concurrent proposal acceptance, ZIP reader and script-runner unit tests in the frontend.
+- Regression tests derived from bugs the evaluator found (Emgu `GetData` copy, matcher index bugs, ORB normalisation, RootSIFT many-to-one matches, non-deterministic SIFT order).
+- Test data management: datasets kept out of git and rebuilt by scripts; cited runs committed to `docs/reid-evaluation/`.
+- Reproducibility: deterministic runs, recorded git commit, model and settings in every report.
+- Separation of development sets from held-out test sets (run once).
 
 ---
 
@@ -490,9 +551,10 @@ Expected length: 20–30 pages
 
 ### 5.1 Evaluation methodology and development process [W]
 
-- Hardware and software configuration.
-- Versions of relevant libraries and models.
-- Test objects and image dataset.
+- Hardware and software configuration (re-ID latency measured on a 4-core CPU container; only compare numbers from the same machine).
+- Versions of relevant libraries and models (DINOv2 ViT-S/14, re-ID head v1, ONNX Runtime, OpenCvSharp, pgvector).
+- Test objects and image dataset (re-ID: public ABO-based benchmarks until a Stift St. Florian dataset exists).
+- Evaluation-driven development: development/test split, decisions on the development set only, held-out test set run once, paired significance tests (exact McNemar), confidence intervals.
 - Reference measurement equipment.
 - Test participants, if usability testing is performed.
 - Evaluation period and reproducibility information.
@@ -557,35 +619,42 @@ Expected length: 20–30 pages
   - Influence of material, distance, lighting and geometry.
   - Suitability for ArtAdmin's intended workflow.
 
-### 5.4 Image similarity and duplicate detection evaluation [W]
+### 5.4 Object re-identification evaluation [W]
 
-#### 5.4.1 Dataset and metrics
+Committed runs and reports: `docs/reid-evaluation/` (abo-furniture-120, improvement-study, twin-study, precision-study, residual-study, emgu-replacement). Every number in the thesis should point to one of these reports.
 
-- Dataset construction:
-  - Number of objects and images.
-  - Genuine duplicates or near duplicates.
-  - Similar but distinct objects.
-  - Variation in perspective, lighting, background, crop and image quality.
-  - Train, validation and test separation, if a trainable model is used.
-- Metrics:
-  - Precision.
-  - Recall.
-  - F1-score.
-  - False-positive rate.
-  - False-negative rate.
-  - Top-k retrieval accuracy, if applicable.
-  - Response time and resource consumption, if relevant.
+#### 5.4.1 Datasets, protocol and metrics
 
-#### 5.4.2 Threshold evaluation and practical usability
+- Datasets:
+  - `abo-furniture-120` (Amazon Berkeley Objects, CC BY 4.0): 120 furniture objects in 11 categories, 3 catalogue photos as gallery, 3 turntable photos (45°, 90°, 315°) as queries = 360 queries, plus 100 distractors.
+  - Development/test split of the ABO sets.
+  - Synthetic twin benchmark (identical objects with individual marks carried across views): 192 held-out queries.
+  - Synthetic cluttered-query stress set (query objects pasted into room photos): 360 queries.
+  - Training set for the re-ID head: 3,955 ABO objects disjoint from all evaluation sets.
+  - Planned/open: real Stift St. Florian set (confusable objects, varied conditions, RGB-D subset), see checklist in the agent notes.
+- Protocol: gallery/query split, open-set queries for rejection thresholds, entity-level grouping as in the UI.
+- Metrics: rank-k / CMC (entity level), mAP and mINP (image level), MRR, top-1 precision per score band, expected calibration error (ECE), latency per query.
 
-- Threshold evaluation:
-  - Definition of categories such as identical, possible duplicate, similar and not similar.
-  - Threshold selection procedure.
-  - Role of manual confirmation.
-- Practical usability:
-  - Whether users can understand similarity scores.
-  - Whether the results support real collection workflows.
-  - Cases where metadata or full-text search improves the result.
+#### 5.4.2 Baseline comparison
+
+- DINOv2 vs. HSV+LBP histogram vs. ORB vs. RootSIFT+RANSAC on ABO-120 (rank-1 78.9 % vs. 25.0 / 13.1 / 7.5 %; latency 39 ms vs. 4.5 / 697 / 3413 ms).
+- Per-category and per-viewing-angle results (e.g. sofas weakest) and error analysis (same-category confusions vs. distractors).
+- Emgu.CV vs. OpenCvSharp replacement: equivalence of results.
+
+#### 5.4.3 Improvement studies
+
+- Improvement study: 15 experiments; trim + letterbox (+ flip TTA) adopted, centroid fusion, query expansion and RootSIFT re-ranking rejected with reasons. Held-out rank-1 78.9 → 86.4 % (p = 0.0003).
+- Precision study: learned projection head; held-out rank-1 85.8 → 93.6 % with twin stage (95.8 % head only), mAP 61.6 → 77.4 %, model compute ≈ 630 → ≈ 45 ms per query.
+- Twin study: twins at chance level (27.6 %) with the global embedding; twin stage trade-off; with the head: 43.8 → 62.5 % right twin first.
+- Residual study: object crop, query object isolation, calibrated score; cluttered queries 31.9 → 67.8 %, normal 93.6 → 94.4 % (not significant), ECE 0.029 → 0.021.
+- Report non-significant and negative results as such.
+
+#### 5.4.4 Score calibration and practical usability
+
+- Calibration of the displayed score and the UI bands; reliability of "Excellent" on known vs. uncatalogued objects (open-set limitation).
+- Role of manual confirmation by the user.
+- Whether users understand the percentage (usability feedback, if collected).
+- Cases where metadata or full-text search complements photo search.
 
 ### 5.5 System functionality and usability evaluation [H,W]
 
@@ -597,10 +666,13 @@ Expected length: 20–30 pages
   - Authentication and authorization tests.
   - Media and measurement-data persistence.
   - Requirement coverage.
-  - API response behaviour.
-    - Chatbot query accuracy and relevance.
-    - Sandboxed script execution reliability.
-    - Approval workflow usability.
+  - ArtPilot [W]:
+    - Query accuracy and relevance of answers.
+    - Quality of AI-prefilled forms (AI fill from photo and description).
+    - Enforcement of the security requirements (no saving, user permissions, AI gate, model allow-list).
+    - AI importer: import of a real collection spreadsheet / photo archive (records created, mapping errors, manual corrections needed, time saved vs. manual entry).
+    - Sandbox and limits: behaviour on timeouts, oversized files, aborted runs.
+    - Approval and draft-review workflow usability; correctness of accept/discard (nothing left behind, nothing visible before acceptance).
 - Usability and workflow evaluation:
   - Selection and description of participants.
   - Moderated or unmoderated test method.
@@ -639,6 +711,9 @@ Expected length: 20–30 pages
 ### 5.8 Limitations and threats to validity [W]
 
 - Limited number and diversity of test objects.
+- Re-ID evaluated on public product photos (ABO furniture), not yet on Stift St. Florian objects; the re-ID head is trained on ABO, so the gain on museum objects is expected to be smaller.
+- Twin and clutter sets are synthetic; read those numbers as a direction.
+- RGB-D (depth-based foreground) is supported by the evaluator but not yet evaluated (ABO has no depth).
 - Possible bias in the image dataset.
 - Reference-measurement uncertainty.
 - Dependence on environmental conditions.
@@ -738,8 +813,9 @@ Do not include secrets, private keys or confidential credentials.
 ### Appendix E – Search and similarity configuration
 
 - Search mappings.
-- Similarity-index structure.
-- Threshold-selection tables.
+- Similarity-index structure (`ResourceEmbeddings`, pgvector).
+- Re-ID configuration (`ImageReIdentificationOptions`: preprocessing, twin-stage parameters, calibration knots).
+- Full ablation and metric tables from `docs/reid-evaluation/`.
 - Additional result examples.
 
 ### Appendix F – Measurement protocols and raw results
