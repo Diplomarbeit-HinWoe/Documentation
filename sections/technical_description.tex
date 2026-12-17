@@ -292,7 +292,7 @@ the completed system can measure object dimensions. Practical
 tests are needed to evaluate the measurement results and
 determine whether they meet the requirements of the application.
 
-\subsection{Hardware, Software and Measurement Principle}\label{sec:implementation:camera:hardware}
+\subsection{Hardware, Software and Measurement Principle \cite{camera-hardware-language-cleanup}}\label{sec:implementation:camera:hardware}
 
 Stereoscopic depth cameras, or 3D cameras, work like human eyes. They have two cameras that are separated from each other by a fixed distance. The camera chosen in the previous section, the Intel RealSense D456, works with the D450 module, see Fig.~\ref{fig:camera:d456-components}. This module consists of two camera sensors, see Tab.~\ref{tab:camera:d450-imager}, which only output a grayscale image. For the colors, the RGB imager is needed, because the grayscale cameras can capture the near-IR light projected by the IR projector better. This projector is needed because classic stereoscopic cameras, which only consist of two imagers, struggle to resolve the depth of unstructured surfaces. For that reason, the IR projector projects a random dot pattern, invisible to the human eye, onto the object to give it some structure.
 
