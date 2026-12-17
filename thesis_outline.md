@@ -276,24 +276,13 @@ Expected length: 15–22 pages
 - Integrity protection and its limitations.
 - Precise use of terms such as *traceable*, *tamper-evident* and *tamper-resistant* instead of claiming absolute forgery protection.
 
-- [W] ArtPilot (AI copilot) security concept:
-  - Implemented on `main` (see `openspec/specs/artpilot-copilot/spec.md`):
-    - The copilot never changes live records directly: it reads/searches and opens forms with prefilled values that the user saves; imports only create quarantined AI drafts or change proposals (see below).
-    - It reads with the user's own permissions in the active institution ("sees only what the user sees").
-    - AI is enabled per institution; only global administrators switch it; requests are rejected (403) before the provider is contacted.
-    - Only configured models are accepted (400 otherwise).
-    - Answers load no remote media until the user clicks (data-exfiltration / tracking protection).
-  - AI importer (branch `371-ai-importer`, #559, source of truth: `openspec/specs/ai-import/spec.md` and the archived OpenSpec changes on that branch):
-    - Import scripts are written by the LLM in Python and run in the browser in the Monty WASM sandbox inside a Web Worker: no file system, no network, only whitelisted host functions.
-    - Resource limits: 10 min wall clock, caps on staged records, lookups, table rows/cells, file sizes and photo attachments (`script-limits.ts`).
-    - Preview first: every run is a server-side dry run unless explicitly persisted; persisting requires a successful preview of the exact same script and operations (operations hash).
-    - Approval only through the "Approve import" button, never through a chat message or a tool call, so the model cannot approve itself.
-    - Quarantine: imported records are AI drafts (`Status.Generated`); they and their photos are invisible in search, photo search and live records until accepted. Live records never refer to AI drafts.
-    - Changes to existing records only as AI change proposals with a stored diff; applied at most once and refused if the target changed after the proposal (optimistic concurrency).
-    - Separate permissions: the `Ai` role creates drafts, the `Draft` role accepts or discards them.
-    - Tenant isolation: drafts and their photos belong to the active institution (404 otherwise); chat files kept in the browser are restored only for the same user and institution.
-  - Data-protection aspect: which data is sent to the external LLM provider (OpenRouter); ZIP archives stay in the browser, only single photos are uploaded.
-- [W] Photo search security: tenant scope and entity-access filtering in SQL before the result limit; unreadable images reported as client errors without internal details.
+- [W]
+  - Chatbot security:
+  - Sandboxed script execution environment.
+  - Approval workflow for chatbot-generated changes (flagged records not visible until approved).
+  - Read-only database access for queries vs. write access requiring confirmation.
+- Integrity protection and its limitations.
+- Precise use of terms such as *traceable*, *tamper-evident* and *tamper-resistant* instead of claiming absolute forgery protection.
 ---
 
 ## 4. Technical Description
@@ -352,33 +341,14 @@ Expected length: 35–50 pages
 - Versioning and audit records.
 - Pending-import entities: temporary storage for chatbot-generated changes awaiting approval.
 
-#### 4.2.3 ArtPilot architecture and AI importer [W, to confirm with Jonas]
-
-Source of truth for the importer: branch `371-ai-importer` (#559), `openspec/specs/ai-import/spec.md`.
-
-- Copilot architecture:
-  - Angular copilot panel with tool calling; LLM requests via the backend `CopilotService` to OpenRouter; allow-listed models; per-institution AI gate.
-  - Tools instead of generated SQL: `search_records`, `list_records`, `get_record`, `get_create_schema`, `open_create_form`, `open_edit_form`, `navigate`, `configure_dashboard`, `view_images`, `convert_file_to_markdown` (MarkItDown), `extract_images_from_document`, `run_import_script`, `update_draft`, …
-  - Reads with the user's own permissions; direct record changes only through forms the user saves.
-  - Vision: up to 8 photos per request; text description fallback for models without image input.
-  - Speech-to-text input and AI autocomplete of the object form (AI fill near photo and description).
-- Import-script execution:
-  - Python executed in the Monty WASM sandbox in a Web Worker; host functions such as `list_files`, `read_table`, document reading, `emit`, `attach_image`, lookups.
-  - `ref:<key>` markers link records created in the same run (e.g. new event type plus its events).
-  - Limits and abort handling (`script-limits.ts`); progress reporting; photo upload not cut off by the time limit and stoppable.
-- Large-file handling in the browser:
-  - Own ZIP central-directory reader over `Blob.slice` (ZIP64, CP437/UTF-8 names, deflate via `DecompressionStream`); virtual file ids `<archive>::<path>`; LRU cache of extracted entries.
-  - Decision against JSZip / zip.js / fflate (memory, bundle size, licence audit).
-  - Chat files persisted in browser storage so an import survives a page reload.
-- Preview → approval → persist workflow:
-  - Dry run validated on the server; preview overview (records per type, photos, failures) next to the chat input.
-  - Approval bound to the exact script and operations; persisting in chunks of 100 via `POST /api/v1/ai-drafts/bulk`.
-- AI drafts and change proposals (backend):
-  - AI drafts as records with `Status.Generated`; accept cascades children (attributions, materials, measurements, photos, event agents) to Active and indexes them like regular creates; discard removes everything created only for the draft and refuses drafts that are still referenced.
-  - `AiChangeProposal` (target, proposed values, diff, `TargetUpdatedAt`, `ProposalStatus` Pending/Accepted/Rejected); concurrency-safe accept.
-  - Inventory numbers from the source are kept; duplicates reported in the preview.
-  - Endpoints under `/api/v1/ai-drafts` with `Ai` vs. `Draft` policies.
-- Request validation and error handling (draft-reference errors, refused unarchive).
+#### 4.2.3 ArtPilot architecture
+ Chatbot integration:
+  - LLM service connection and prompt engineering.
+  - Database query generation and validation.
+  - Sandboxed script execution environment (e.g., isolated container or restricted runtime).
+  - Approval workflow: flagged imports stored separately until user confirmation.
+  - Security measures: query parameterization, resource limits, timeout handling.
+- Request validation and error handling.
 
 ### 4.3 Data storage and search [H]
 
@@ -666,13 +636,10 @@ Committed runs and reports: `docs/reid-evaluation/` (abo-furniture-120, improvem
   - Authentication and authorization tests.
   - Media and measurement-data persistence.
   - Requirement coverage.
-  - ArtPilot [W]:
-    - Query accuracy and relevance of answers.
-    - Quality of AI-prefilled forms (AI fill from photo and description).
-    - Enforcement of the security requirements (no saving, user permissions, AI gate, model allow-list).
-    - AI importer: import of a real collection spreadsheet / photo archive (records created, mapping errors, manual corrections needed, time saved vs. manual entry).
-    - Sandbox and limits: behaviour on timeouts, oversized files, aborted runs.
-    - Approval and draft-review workflow usability; correctness of accept/discard (nothing left behind, nothing visible before acceptance).
+  - API response behaviour.
+    - Chatbot query accuracy and relevance.
+    - Sandboxed script execution reliability.
+    - Approval workflow usability.
 - Usability and workflow evaluation:
   - Selection and description of participants.
   - Moderated or unmoderated test method.
