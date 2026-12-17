@@ -427,8 +427,44 @@ The following methods are from the librealsense library. They are the most essen
 \end{description}
 
 
-\subsection{Object Segmentation and Depth-Based Edge Refinement}
+\subsection{Object Segmentation and Depth-Based Edge Refinement \cite{camera-segmentation-language-cleanup}}
 \label{sec:implementation:camera:segmentation}
+
+One requirement of the ArtMeasure application is that the important points of an object at which measurements are taken are calculated automatically. To achieve this, the background of the object has to be removed. This is done with rembg, a Python library for background removal. For this use case, the default configuration of rembg is too lenient: it classifies some areas as part of the object although they are not. For that reason, the pre-trained background-removal model \texttt{isnet-general-use} is used instead. Furthermore, alpha matting is enabled, and the erode size is set to 15. This widens the transition area between background and foreground, and in this area the certainty that a pixel belongs to the foreground is lower. The border derived from the mask calculated by rembg is shown to the user, see Fig.~\ref{fig:camera:segmentation}.
+
+The keypoints are then calculated on the 2D image only, in three steps. In the first step, the extrema of the object are determined, that is, the points with the highest and lowest x and y values.
+
+In the second step, OpenCV is used to calculate the convex hull that encloses the object. This hull is complex because its edges are jagged pixel by pixel. To simplify it, the Douglas-Peucker algorithm is applied with the OpenCV function \texttt{approxPolyDP}. The function requires the parameter $\epsilon$, which defines the maximum allowed distance between the pixels of the convex hull and the calculated polygon. The application uses 1 percent of the circumference of the element as $\epsilon$. Every corner of the polygon that is more than 12\,px away from the previous point is assigned a keypoint. To avoid unnecessary points, the number of calculated points is limited to 20 per object.
+
+In the third step, corners are calculated that were not found in the second step. This step works on the contour instead of the convex hull, so that indentations of the object are also taken into account. A polygon is again calculated over the contour with the Douglas-Peucker algorithm and the same configuration. With these three steps, most of the important points, primarily corners, are detected.
+
+\begin{figure}[htbp]
+	\centering
+	\begin{subfigure}[t]{0.48\textwidth}
+		\centering
+		\includegraphics[width=\textwidth]{pics/segmentation-input.jpg}
+		\caption{Input image.}
+		\label{fig:camera:segmentation-input}
+	\end{subfigure}
+	\hfill
+	\begin{subfigure}[t]{0.48\textwidth}
+		\centering
+		\includegraphics[width=\textwidth]{pics/segmentation-mask.png}
+		\caption{Mask calculated by rembg.}
+		\label{fig:camera:segmentation-mask}
+	\end{subfigure}
+	\caption{Input image and the mask calculated by rembg with the \texttt{isnet-general-use} model.}
+	\label{fig:camera:segmentation}
+\end{figure}
+
+Even though rembg delivers good results, the keypoints are not always located on the object. Depth cameras are weakest at object edges because of the noise they produce there, and the keypoint calculation only uses the 2D image. For that reason, a refinement is needed.
+
+The refinement starts by determining the depth of the current keypoint. Sometimes no depth value exists for the point because of the measurement uncertainty of the 3D camera. In this case, a depth value is searched within a neighborhood of 3\,px. If none is found, the keypoint is dropped. Afterwards, it is checked whether the point is near the border of the object. If it is not, the refinement is skipped.
+
+Otherwise, square rings with a distance of up to 15\,px around the original point are searched. A pixel is accepted as a candidate for the new keypoint if it lies inside the border and is more than 3\,cm closer to the camera than the original point. Furthermore, the candidate must lie within 75\,cm of the median object depth. Among all accepted candidates, the pixel with the smallest z value (the nearest point) becomes the refined keypoint.
+
+
+%TODO comapre after refinemat and before refinement 
 
 
 \subsection{Data Quality and Measurement Uncertainty}\label{sec:implementation:camera:quality}
