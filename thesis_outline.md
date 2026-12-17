@@ -401,10 +401,19 @@ Expected length: 35–50 pages
   - Pixel coordinates and depth values.
   - Transformation into camera-space coordinates.
   - Selection of measurement points or regions.
+  - Camera tilt from the accelerometer:
+    - Forward/backward tilt about the camera X axis and sideways tilt about the camera Y axis.
+    - Rotation of camera-space points into a level world frame before distances are calculated.
   - Calculation of length, width and height.
-  - Optional volume estimation and its assumptions.
 
-#### 4.5.2 Data quality and measurement uncertainty
+#### 4.5.2 Object segmentation and depth-based edge refinement
+
+- Why raw rembg 2D outlines cause depth errors at object edges.
+- The 15-pixel radial depth-drop search algorithm and the choice of its threshold.
+- Before/after visual comparison.
+- Code listing (15–20 lines).
+
+#### 4.5.3 Data quality and measurement uncertainty
 
 - Preprocessing and data-quality handling:
   - Invalid depth values.
@@ -427,7 +436,7 @@ Expected length: 35–50 pages
     - mean error, absolute error and relative error;
     - repeatability and observed outliers.
 
-#### 4.5.3 Measurement versus scanning and limitations
+#### 4.5.4 Measurement versus scanning and limitations
 
 - Difference between measurement and 3D scanning:
   - Measurement aims to determine selected dimensions.
