@@ -475,7 +475,7 @@ Otherwise, square rings with a distance of up to 15\,px around the original poin
 
 \section{Deployment and Operations \cite{deployment-language-cleanup}}\label{sec:implementation:deployment}
 
-The software solution ArtAdmin is primarily a web application that runs on a server owned by the supplier of the software. The services are deployed through Docker images. In the production environment, the entire stack is deployed on a k3s server to support many requests and to allow easy administration of the applications. K3s is used in favor of k8s because it has smaller requirements (512\,MB RAM vs.\ 2\,GB) \cite{k3s-requirements,k8s-kubeadm-install} and is easier to set up \cite{k3s-docs}. Furthermore, the configuration files are intercompatible, which means that one configuration can be used for both systems \cite{k3s-docs}. The resulting production setup is shown in Fig.~\ref{fig:deployment-production}.
+The software solution ArtAdmin is primarily a web application that runs on a server owned by the supplier of the software. The services are deployed through Docker images. In the production environment, the entire stack is deployed on a k3s server to support many requests and to allow easy administration of the applications. K3s is used in favor of k8s because it has smaller requirements  \cite{k3s-requirements,k8s-kubeadm-install} and is easier to set up \cite{k3s-docs}. Furthermore, the configuration files are intercompatible, which means that one configuration can be used for both systems \cite{k3s-docs}. The resulting production setup is shown in Fig.~\ref{fig:deployment-production}.
 
 \begin{figure}[p]
 	\centering
@@ -528,14 +528,50 @@ Besides the k3s cluster, an installation of Mailcow \cite{mailcow-docs} runs on 
 
 This entire system needs about 12\,GB of RAM, while Mailcow uses the most with 5\,GB because of the virus scanner and the spam filter \cite{mailcow-readme}. The server that is used is hosted by Netcup and costs about 30\,\texteuro{} per month.
 
-\subsection{Local Orchestration with Aspire}\label{sec:implementation:deployment:aspire}
+\subsection{Local Orchestration with Aspire \cite{aspire-language-cleanup}}\label{sec:implementation:deployment:aspire}
+
+For local development, Aspire is used, as stated in Section~\ref{sec:implementation:backend:technology-choice}. It starts all containers locally with one click, which improves the development experience considerably. A big downside is that it is quite RAM-intensive: it uses about 12\,GB of RAM. All applications are configured in the AppHost, as shown in Listing~\ref{lst:aspire-apphost}. Figure~\ref{fig:deployment-local} gives an overview of the resulting environment.
 
 \begin{figure}[htbp]
 	\centering
-	\includegraphics[width=14.8cm,height=0.86\textheight,keepaspectratio]{pics/deployment-local-aspire.png}
+	\includegraphics[width=0.7\textwidth,height=0.33\textheight,keepaspectratio]{pics/deployment-local-aspire.png}
 	\caption{Local development environment started by the Aspire AppHost.}
 	\label{fig:deployment-local}
 \end{figure}
+
+\begin{lstlisting}[language={[Sharp]C},caption={Excerpt of the Aspire AppHost: containers, the API project and the frontend.},label=lst:aspire-apphost]
+var builder = DistributedApplication.CreateBuilder(args);
+
+var keycloak = builder
+    .AddKeycloak("keycloak", 8080, keycloakUsername, keycloakPassword)
+    .WithRealmImport("realm-export.json");
+
+var postgres = builder.AddPostgres("postgres")
+    .WithImage("pgvector/pgvector", "0.8.1-pg18");
+var postgresdb = postgres.AddDatabase("postgresdb");
+
+var elasticSearch = builder.AddElasticsearch("elasticsearch");
+var cache = builder.AddRedis("cache");
+// ... MinIO container
+
+var apiService = builder.AddProject<ArtAdmin_ApiService>("apiservice")
+    .WithReference(postgresdb).WaitFor(postgresdb)
+    .WithReference(elasticSearch).WaitFor(elasticSearch)
+    .WithReference(cache).WaitFor(cache)
+    .WithReference(keycloak).WaitFor(keycloak)
+    .WithHttpHealthCheck("/health");
+
+builder.AddNpmApp("webfrontend", "../ArtAdmin.Web")
+    .WithReference(apiService.GetEndpoint("http"))
+    .WaitFor(apiService)
+    .WithHttpEndpoint(env: "PORT", port: 4200, isProxied: false);
+
+builder.Build().Run();
+\end{lstlisting}
+
+As shown in the listing, the configuration of the whole environment is trivial. With the method \texttt{WithReference}, for example, a dependency can be created. With the method \texttt{WaitFor}, the backend only starts once Postgres is up \cite{aspire-apphost-docs}. A lot of the functionality of the production environment can be replicated with this technology, but not everything. For example, the backend runs on two pods in production but only as one instance locally.
+
+Aspire has further advantages. It comes with build functionality: with the command \texttt{aspire do push}, the Docker images of the frontend and backend are built and automatically pushed to GHCR \cite{aspire-container-registry}. Furthermore, it provides a dashboard on which all containers can be monitored. Another advantage is that it allows debugging.
 
 
 
